@@ -127,7 +127,7 @@ export default function ChecklistPage() {
     }
 
     loadChecklist();
-  }, [orderId]);
+  }, [orderId, supabase]);
 
   const groupedItems = useMemo(() => {
     return items.reduce<Record<string, ChecklistItem[]>>((groups, item) => {
@@ -251,9 +251,6 @@ export default function ChecklistPage() {
             <div className="space-y-4">
               {categoryItems.map((item) => {
                 const itemIndex = items.indexOf(item);
-                const selectedStatus = statusOptions.find(
-                  (option) => option.value === item.status,
-                );
 
                 return (
                   <div

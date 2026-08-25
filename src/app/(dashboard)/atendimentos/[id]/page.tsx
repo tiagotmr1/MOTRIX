@@ -5,11 +5,11 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Camera,
+  Car,
   ClipboardCheck,
   Clock3,
   FileText,
   UserRound,
-  Car,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -48,21 +48,34 @@ const statusLabels: Record<string, string> = {
 };
 
 export default function ServiceOrderPage() {
-  const params = useParams();
+  const params = useParams<{ id: string }>();
   const router = useRouter();
   const supabase = createClient();
 
+  const orderId = params.id;
+
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    async function loadOrder() {
-      const id = params.id as string;
+    let cancelled = false;
 
-      const { data, error } = await supabase
+    async function loadOrder() {
+      if (!orderId) {
+        setError("Atendimento não informado.");
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError("");
+
+      const { data, error: orderError } = await supabase
         .from("service_orders")
-        .select(`
+        .select(
+          `
           id,
           order_number,
           status,
@@ -82,12 +95,18 @@ export default function ServiceOrderPage() {
             vehicle_year,
             color
           )
-        `)
-        .eq("id", id)
+        `,
+        )
+        .eq("id", orderId)
         .single();
 
-      if (error) {
-        setError(error.message);
+      if (cancelled) {
+        return;
+      }
+
+      if (orderError) {
+        setError(orderError.message);
+        setOrder(null);
       } else {
         setOrder(data as unknown as Order);
       }
@@ -95,23 +114,53 @@ export default function ServiceOrderPage() {
       setLoading(false);
     }
 
-    loadOrder();
-  }, [params.id]);
+    void loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, supabase]);
 
   async function updateStatus(status: string) {
-    if (!order) return;
+    if (!order || updatingStatus || status === order.status) {
+      return;
+    }
 
-    const { error } = await supabase
+    const previousStatus = order.status;
+
+    setUpdatingStatus(true);
+    setError("");
+    setOrder((currentOrder) =>
+      currentOrder
+        ? { ...currentOrder, status }
+        : currentOrder,
+    );
+
+    const { error: updateError } = await supabase
       .from("service_orders")
       .update({ status })
       .eq("id", order.id);
 
-    if (error) {
-      setError(error.message);
-      return;
+    if (updateError) {
+      setOrder((currentOrder) =>
+        currentOrder
+          ? { ...currentOrder, status: previousStatus }
+          : currentOrder,
+      );
+      setError(updateError.message);
     }
 
-    setOrder({ ...order, status });
+    setUpdatingStatus(false);
+  }
+
+  function formatDate(value: string) {
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+      return "Data não informada";
+    }
+
+    return date.toLocaleString("pt-BR");
   }
 
   if (loading) {
@@ -125,8 +174,19 @@ export default function ServiceOrderPage() {
   if (error || !order) {
     return (
       <div className="rounded-xl border border-[#F43F5E]/30 bg-[#141A22] p-6 text-[#F43F5E]">
-        Não foi possível carregar o atendimento.
-        <p className="mt-2 text-sm">{error}</p>
+        <p>Não foi possível carregar o atendimento.</p>
+
+        {error && (
+          <p className="mt-2 text-sm text-[#FDA4AF]">{error}</p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => router.back()}
+          className="mt-4 rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#3B82F6]"
+        >
+          Voltar
+        </button>
       </div>
     );
   }
@@ -139,14 +199,19 @@ export default function ServiceOrderPage() {
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex items-center gap-4">
           <button
+            type="button"
             onClick={() => router.back()}
-            className="rounded-lg border border-[#263241] p-2 text-[#94A3B8] hover:bg-[#141A22] hover:text-white"
+            aria-label="Voltar"
+            className="rounded-lg border border-[#263241] p-2 text-[#94A3B8] transition hover:bg-[#141A22] hover:text-white"
           >
             <ArrowLeft size={20} />
           </button>
 
           <div>
-            <p className="text-sm text-[#94A3B8]">Ordem de serviço</p>
+            <p className="text-sm text-[#94A3B8]">
+              Ordem de serviço
+            </p>
+
             <h1 className="text-2xl font-bold text-[#F8FAFC]">
               Atendimento #{order.order_number}
             </h1>
@@ -155,8 +220,12 @@ export default function ServiceOrderPage() {
 
         <select
           value={order.status}
-          onChange={(event) => updateStatus(event.target.value)}
-          className="rounded-lg border border-[#263241] bg-[#141A22] px-4 py-3 text-sm text-[#F8FAFC] outline-none focus:border-[#2563EB]"
+          disabled={updatingStatus}
+          onChange={(event) => {
+            void updateStatus(event.target.value);
+          }}
+          aria-label="Status do atendimento"
+          className="rounded-lg border border-[#263241] bg-[#141A22] px-4 py-3 text-sm text-[#F8FAFC] outline-none focus:border-[#2563EB] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {Object.entries(statusLabels).map(([value, label]) => (
             <option key={value} value={value}>
@@ -165,6 +234,12 @@ export default function ServiceOrderPage() {
           ))}
         </select>
       </header>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-lg border border-[#F43F5E]/30 bg-[#F43F5E]/10 p-3 text-sm text-[#FDA4AF]">
+          {error}
+        </div>
+      )}
 
       <section className="grid gap-4 md:grid-cols-2">
         <InfoCard
@@ -183,7 +258,9 @@ export default function ServiceOrderPage() {
             `${vehicle?.brand ?? ""} ${vehicle?.model ?? ""}`.trim() ||
               "Veículo não informado",
             `Placa: ${vehicle?.plate ?? "Não informada"}`,
-            `${vehicle?.color ?? ""} ${vehicle?.vehicle_year ?? ""}`.trim(),
+            `${vehicle?.color ?? ""} ${
+              vehicle?.vehicle_year ?? ""
+            }`.trim() || "Cor e ano não informados",
           ]}
         />
       </section>
@@ -192,12 +269,16 @@ export default function ServiceOrderPage() {
         <Metric
           icon={<Clock3 size={18} />}
           label="Entrada"
-          value={new Date(order.entry_at).toLocaleString("pt-BR")}
+          value={formatDate(order.entry_at)}
         />
 
         <Metric
           label="Quilometragem"
-          value={order.mileage ? `${order.mileage} km` : "Não informada"}
+          value={
+            order.mileage !== null
+              ? `${order.mileage.toLocaleString("pt-BR")} km`
+              : "Não informada"
+          }
         />
 
         <Metric
@@ -211,7 +292,12 @@ export default function ServiceOrderPage() {
           Informações da chegada
         </h2>
 
-        <div className="grid gap-5 md:grid-cols-2">
+        <div className="grid gap-5 md:grid-cols-3">
+          <InfoText
+            label="Nível de combustível"
+            value={formatFuelLevel(order.fuel_level)}
+          />
+
           <InfoText
             label="Solicitação do cliente"
             value={order.customer_request}
@@ -229,25 +315,43 @@ export default function ServiceOrderPage() {
           icon={<ClipboardCheck size={22} />}
           title="Checklist"
           description="Registre o estado do veículo."
-          onClick={() => router.push(`/atendimentos/${order.id}/checklist`)}
+          onClick={() =>
+            router.push(`/atendimentos/${order.id}/checklist`)
+          }
         />
 
         <ActionCard
           icon={<Camera size={22} />}
           title="Fotos"
           description="Adicione fotos da entrada."
-          onClick={() => router.push(`/atendimentos/${order.id}/fotos`)}
+          onClick={() =>
+            router.push(`/atendimentos/${order.id}/fotos`)
+          }
         />
 
         <ActionCard
-          icon={<FileText size={22} />}
-          title="Orçamento"
-          description="Crie o orçamento do serviço."
-          onClick={() => {}}
-        />
+  icon={<FileText size={22} />}
+  title="Orçamento"
+  description="Abrir orçamento do atendimento."
+  onClick={() => {
+    router.push(`/atendimentos/${order.id}/orcamento`);
+  }}
+/>
       </section>
     </div>
   );
+}
+
+function formatFuelLevel(value: string | null) {
+  const labels: Record<string, string> = {
+    empty: "Reserva",
+    quarter: "1/4",
+    half: "1/2",
+    three_quarters: "3/4",
+    full: "Cheio",
+  };
+
+  return value ? labels[value] ?? value : "Não informado";
 }
 
 function InfoCard({
@@ -267,8 +371,8 @@ function InfoCard({
       </div>
 
       <div className="space-y-2 text-sm text-[#94A3B8]">
-        {items.filter(Boolean).map((item) => (
-          <p key={item}>{item}</p>
+        {items.filter(Boolean).map((item, index) => (
+          <p key={`${item}-${index}`}>{item}</p>
         ))}
       </div>
     </div>
@@ -290,7 +394,10 @@ function Metric({
         {icon}
         {label}
       </div>
-      <p className="mt-2 text-sm font-medium text-[#F8FAFC]">{value}</p>
+
+      <p className="mt-2 text-sm font-medium text-[#F8FAFC]">
+        {value}
+      </p>
     </div>
   );
 }
@@ -305,7 +412,9 @@ function InfoText({
   return (
     <div>
       <p className="mb-1 text-xs text-[#64748B]">{label}</p>
-      <p className="text-sm text-[#CBD5E1]">{value || "Não informado"}</p>
+      <p className="text-sm text-[#CBD5E1]">
+        {value || "Não informado"}
+      </p>
     </div>
   );
 }
@@ -323,6 +432,7 @@ function ActionCard({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       className="group rounded-xl border border-[#263241] bg-[#141A22] p-5 text-left transition hover:border-[#2563EB] hover:bg-[#172131]"
     >

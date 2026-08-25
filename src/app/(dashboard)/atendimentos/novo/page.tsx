@@ -1,11 +1,10 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, Car, CheckCircle2, Search } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-
 
 type VehicleResult = {
   id: string;
@@ -15,19 +14,22 @@ type VehicleResult = {
   vehicle_year: number | null;
   color: string | null;
   current_mileage: number | null;
+  fuel_type: string | null;
   customer_id: string;
   customers: {
     id: string;
     full_name: string;
     phone: string | null;
     whatsapp: string | null;
+    customer_type: "individual" | "company" | null;
   } | null;
 };
+
+type CustomerType = "individual" | "company";
 
 export default function NewServiceOrderPage() {
   const supabase = createClient();
   const router = useRouter();
-
 
   const [plate, setPlate] = useState("");
   const [vehicle, setVehicle] = useState<VehicleResult | null>(null);
@@ -37,18 +39,39 @@ export default function NewServiceOrderPage() {
 
   const [customerName, setCustomerName] = useState("");
   const [customerWhatsapp, setCustomerWhatsapp] = useState("");
+  const [customerType, setCustomerType] =
+    useState<CustomerType>("individual");
+
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [vehicleYear, setVehicleYear] = useState("");
   const [color, setColor] = useState("");
   const [mileage, setMileage] = useState("");
-  const [customerRequest, setCustomerRequest] = useState("");
+  const [fuelType, setFuelType] = useState("");
+
   const [fuelLevel, setFuelLevel] = useState("");
   const [belongings, setBelongings] = useState("");
+  const [customerRequest, setCustomerRequest] = useState("");
   const [generalNotes, setGeneralNotes] = useState("");
+
+  const [paymentMethod, setPaymentMethod] = useState("");
+  const [installments, setInstallments] = useState("1");
 
   function normalizePlate(value: string) {
     return value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  }
+
+  function clearVehicleData() {
+    setVehicle(null);
+    setCustomerName("");
+    setCustomerWhatsapp("");
+    setCustomerType("individual");
+    setBrand("");
+    setModel("");
+    setVehicleYear("");
+    setColor("");
+    setMileage("");
+    setFuelType("");
   }
 
   async function searchVehicle() {
@@ -65,7 +88,8 @@ export default function NewServiceOrderPage() {
 
     const { data, error } = await supabase
       .from("vehicles")
-      .select(`
+      .select(
+        `
         id,
         plate,
         brand,
@@ -73,14 +97,17 @@ export default function NewServiceOrderPage() {
         vehicle_year,
         color,
         current_mileage,
+        fuel_type,
         customer_id,
         customers (
           id,
           full_name,
           phone,
-          whatsapp
+          whatsapp,
+          customer_type
         )
-      `)
+      `,
+      )
       .eq("plate", normalizedPlate)
       .maybeSingle();
 
@@ -91,37 +118,63 @@ export default function NewServiceOrderPage() {
       return;
     }
 
-    if (data) {
-      const foundVehicle = data as unknown as VehicleResult;
-
-      setVehicle(foundVehicle);
-      setCustomerName(foundVehicle.customers?.full_name ?? "");
-      setCustomerWhatsapp(
-        foundVehicle.customers?.whatsapp ??
-          foundVehicle.customers?.phone ??
-          "",
+    if (!data) {
+      clearVehicleData();
+      setPlate(normalizedPlate);
+      setMessage(
+        "Veículo não encontrado. Preencha os dados para realizar um novo cadastro.",
       );
-      setBrand(foundVehicle.brand ?? "");
-      setModel(foundVehicle.model ?? "");
-      setVehicleYear(foundVehicle.vehicle_year?.toString() ?? "");
-      setColor(foundVehicle.color ?? "");
-      setMileage(foundVehicle.current_mileage?.toString() ?? "");
-      setMessage("Veículo encontrado.");
       return;
     }
 
-    setMessage(
-      "Veículo não encontrado. Preencha os dados para realizar um novo cadastro.",
+    const foundVehicle = data as unknown as VehicleResult;
+
+    setVehicle(foundVehicle);
+    setPlate(foundVehicle.plate);
+    setCustomerName(foundVehicle.customers?.full_name ?? "");
+    setCustomerWhatsapp(
+      foundVehicle.customers?.whatsapp ??
+        foundVehicle.customers?.phone ??
+        "",
     );
+    setCustomerType(
+      foundVehicle.customers?.customer_type ?? "individual",
+    );
+    setBrand(foundVehicle.brand ?? "");
+    setModel(foundVehicle.model ?? "");
+    setVehicleYear(foundVehicle.vehicle_year?.toString() ?? "");
+    setColor(foundVehicle.color ?? "");
+    setMileage(foundVehicle.current_mileage?.toString() ?? "");
+    setFuelType(foundVehicle.fuel_type ?? "");
+    setMessage("Veículo encontrado.");
   }
 
-  async function createServiceOrder(event: FormEvent<HTMLFormElement>) {
+  async function createServiceOrder(
+    event: FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
 
-    if (!plate || !customerName || !brand || !model) {
+    const normalizedPlate = normalizePlate(plate);
+
+    if (
+      !normalizedPlate ||
+      !customerName.trim() ||
+      !brand.trim() ||
+      !model.trim()
+    ) {
       setMessage(
         "Preencha a placa, o nome do cliente, a marca e o modelo do veículo.",
       );
+      return;
+    }
+
+    const parsedInstallments = Number(installments);
+
+    if (
+      !Number.isInteger(parsedInstallments) ||
+      parsedInstallments < 1
+    ) {
+      setMessage("Informe uma quantidade válida de parcelas.");
       return;
     }
 
@@ -129,18 +182,20 @@ export default function NewServiceOrderPage() {
     setMessage("");
 
     try {
-      let customerId = vehicle?.customer_id;
-      let vehicleId = vehicle?.id;
+      let customerId = vehicle?.customer_id ?? null;
+      let vehicleId = vehicle?.id ?? null;
 
       if (!customerId) {
-        const { data: customer, error: customerError } = await supabase
-          .from("customers")
-          .insert({
-            full_name: customerName,
-            whatsapp: customerWhatsapp || null,
-          })
-          .select("id")
-          .single();
+        const { data: customer, error: customerError } =
+          await supabase
+            .from("customers")
+            .insert({
+              full_name: customerName.trim(),
+              whatsapp: customerWhatsapp.trim() || null,
+              customer_type: customerType,
+            })
+            .select("id")
+            .single();
 
         if (customerError) {
           throw new Error(
@@ -149,22 +204,43 @@ export default function NewServiceOrderPage() {
         }
 
         customerId = customer.id;
+      } else {
+        const { error: customerUpdateError } = await supabase
+          .from("customers")
+          .update({
+            full_name: customerName.trim(),
+            whatsapp: customerWhatsapp.trim() || null,
+            customer_type: customerType,
+          })
+          .eq("id", customerId);
+
+        if (customerUpdateError) {
+          throw new Error(
+            `Erro ao atualizar cliente: ${customerUpdateError.message}`,
+          );
+        }
       }
 
       if (!vehicleId) {
-        const { data: newVehicle, error: vehicleError } = await supabase
-          .from("vehicles")
-          .insert({
-            customer_id: customerId,
-            plate: normalizePlate(plate),
-            brand,
-            model,
-            vehicle_year: vehicleYear ? Number(vehicleYear) : null,
-            color: color || null,
-            current_mileage: mileage ? Number(mileage) : null,
-          })
-          .select("id")
-          .single();
+        const { data: newVehicle, error: vehicleError } =
+          await supabase
+            .from("vehicles")
+            .insert({
+              customer_id: customerId,
+              plate: normalizedPlate,
+              brand: brand.trim(),
+              model: model.trim(),
+              vehicle_year: vehicleYear
+                ? Number(vehicleYear)
+                : null,
+              color: color.trim() || null,
+              current_mileage: mileage
+                ? Number(mileage)
+                : null,
+              fuel_type: fuelType || null,
+            })
+            .select("id")
+            .single();
 
         if (vehicleError) {
           throw new Error(
@@ -173,6 +249,28 @@ export default function NewServiceOrderPage() {
         }
 
         vehicleId = newVehicle.id;
+      } else {
+        const { error: vehicleUpdateError } = await supabase
+          .from("vehicles")
+          .update({
+            brand: brand.trim(),
+            model: model.trim(),
+            vehicle_year: vehicleYear
+              ? Number(vehicleYear)
+              : null,
+            color: color.trim() || null,
+            current_mileage: mileage
+              ? Number(mileage)
+              : null,
+            fuel_type: fuelType || null,
+          })
+          .eq("id", vehicleId);
+
+        if (vehicleUpdateError) {
+          throw new Error(
+            `Erro ao atualizar veículo: ${vehicleUpdateError.message}`,
+          );
+        }
       }
 
       const { data: order, error: orderError } = await supabase
@@ -183,21 +281,27 @@ export default function NewServiceOrderPage() {
           status: "open",
           mileage: mileage ? Number(mileage) : null,
           fuel_level: fuelLevel || null,
-          belongings: belongings || null,
-          customer_request: customerRequest || null,
-          general_notes: generalNotes || null,
+          belongings: belongings.trim() || null,
+          customer_request: customerRequest.trim() || null,
+          general_notes: generalNotes.trim() || null,
+          payment_method: paymentMethod || null,
+          installments: parsedInstallments,
         })
         .select("id, order_number")
         .single();
 
       if (orderError) {
-        throw new Error(`Erro ao abrir atendimento: ${orderError.message}`);
+        throw new Error(
+          `Erro ao abrir atendimento: ${orderError.message}`,
+        );
       }
 
       router.push(`/atendimentos/${order.id}`);
     } catch (error) {
       setMessage(
-        error instanceof Error ? error.message : "Erro inesperado.",
+        error instanceof Error
+          ? error.message
+          : "Erro inesperado ao abrir atendimento.",
       );
     } finally {
       setSaving(false);
@@ -242,7 +346,15 @@ export default function NewServiceOrderPage() {
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
               value={plate}
-              onChange={(event) => setPlate(normalizePlate(event.target.value))}
+              onChange={(event) =>
+                setPlate(normalizePlate(event.target.value))
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void searchVehicle();
+                }
+              }}
               placeholder="Digite a placa"
               maxLength={7}
               className="w-full rounded-lg border border-[#263241] bg-[#0B0F14] px-4 py-3 uppercase text-[#F8FAFC] outline-none placeholder:text-[#64748B] focus:border-[#2563EB]"
@@ -250,7 +362,7 @@ export default function NewServiceOrderPage() {
 
             <button
               type="button"
-              onClick={searchVehicle}
+              onClick={() => void searchVehicle()}
               disabled={searching}
               className="flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-5 py-3 font-semibold text-white transition hover:bg-[#3B82F6] disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -261,8 +373,12 @@ export default function NewServiceOrderPage() {
 
           {message && (
             <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#263241] bg-[#0B0F14] p-3 text-sm text-[#94A3B8]">
-              {message.includes("sucesso") || message.includes("encontrado") ? (
-                <CheckCircle2 size={18} className="text-[#10B981]" />
+              {message.includes("encontrado") ||
+              message.includes("sucesso") ? (
+                <CheckCircle2
+                  size={18}
+                  className="text-[#10B981]"
+                />
               ) : null}
               {message}
             </div>
@@ -299,6 +415,18 @@ export default function NewServiceOrderPage() {
               value={customerWhatsapp}
               onChange={setCustomerWhatsapp}
               placeholder="(00) 00000-0000"
+            />
+
+            <SelectField
+              label="Tipo de cliente"
+              value={customerType}
+              onChange={(value) =>
+                setCustomerType(value as CustomerType)
+              }
+              options={[
+                { value: "individual", label: "Pessoa física" },
+                { value: "company", label: "Pessoa jurídica" },
+              ]}
             />
 
             <Field
@@ -340,24 +468,60 @@ export default function NewServiceOrderPage() {
               type="number"
             />
 
-            <div>
-              <label className="mb-2 block text-sm text-[#CBD5E1]">
-                Nível de combustível
-              </label>
+            <SelectField
+              label="Tipo de combustível"
+              value={fuelType}
+              onChange={setFuelType}
+              options={[
+                { value: "", label: "Selecione" },
+                { value: "gasoline", label: "Gasolina" },
+                { value: "ethanol", label: "Etanol" },
+                { value: "flex", label: "Flex" },
+                { value: "diesel", label: "Diesel" },
+                { value: "electric", label: "Elétrico" },
+                { value: "hybrid", label: "Híbrido" },
+                { value: "other", label: "Outro" },
+              ]}
+            />
 
-              <select
-                value={fuelLevel}
-                onChange={(event) => setFuelLevel(event.target.value)}
-                className="w-full rounded-lg border border-[#263241] bg-[#0B0F14] px-4 py-3 text-[#F8FAFC] outline-none focus:border-[#2563EB]"
-              >
-                <option value="">Selecione</option>
-                <option value="empty">Reserva</option>
-                <option value="quarter">1/4</option>
-                <option value="half">1/2</option>
-                <option value="three_quarters">3/4</option>
-                <option value="full">Cheio</option>
-              </select>
-            </div>
+            <SelectField
+              label="Nível de combustível"
+              value={fuelLevel}
+              onChange={setFuelLevel}
+              options={[
+                { value: "", label: "Selecione" },
+                { value: "empty", label: "Reserva" },
+                { value: "quarter", label: "1/4" },
+                { value: "half", label: "1/2" },
+                {
+                  value: "three_quarters",
+                  label: "3/4",
+                },
+                { value: "full", label: "Cheio" },
+              ]}
+            />
+
+            <SelectField
+              label="Forma de pagamento"
+              value={paymentMethod}
+              onChange={setPaymentMethod}
+              options={[
+                { value: "", label: "Selecione" },
+                { value: "cash", label: "Dinheiro" },
+                { value: "pix", label: "Pix" },
+                { value: "card", label: "Cartão" },
+                { value: "other", label: "Outro" },
+              ]}
+            />
+
+            <Field
+              label="Quantidade de parcelas"
+              value={installments}
+              onChange={setInstallments}
+              placeholder="Ex.: 1"
+              type="number"
+              min="1"
+            />
           </div>
         </section>
 
@@ -411,6 +575,7 @@ function Field({
   placeholder,
   type = "text",
   required = false,
+  min,
 }: {
   label: string;
   value: string;
@@ -418,22 +583,61 @@ function Field({
   placeholder?: string;
   type?: string;
   required?: boolean;
+  min?: string;
 }) {
   return (
     <div>
       <label className="mb-2 block text-sm text-[#CBD5E1]">
         {label}
-        {required && <span className="ml-1 text-[#F43F5E]">*</span>}
+        {required && (
+          <span className="ml-1 text-[#F43F5E]">*</span>
+        )}
       </label>
 
       <input
         required={required}
         type={type}
+        min={min}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         className="w-full rounded-lg border border-[#263241] bg-[#0B0F14] px-4 py-3 text-[#F8FAFC] outline-none placeholder:text-[#64748B] focus:border-[#2563EB]"
       />
+    </div>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<{
+    value: string;
+    label: string;
+  }>;
+}) {
+  return (
+    <div>
+      <label className="mb-2 block text-sm text-[#CBD5E1]">
+        {label}
+      </label>
+
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="w-full rounded-lg border border-[#263241] bg-[#0B0F14] px-4 py-3 text-[#F8FAFC] outline-none focus:border-[#2563EB]"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -451,7 +655,9 @@ function TextArea({
 }) {
   return (
     <div>
-      <label className="mb-2 block text-sm text-[#CBD5E1]">{label}</label>
+      <label className="mb-2 block text-sm text-[#CBD5E1]">
+        {label}
+      </label>
 
       <textarea
         value={value}

@@ -12,6 +12,8 @@ import {
   Upload,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import Image from "next/image";
+
 
 type PhotoType = "entry" | "service" | "delivery" | "damage";
 
@@ -62,42 +64,54 @@ export default function PhotosPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
-    loadPhotos();
-  }, [orderId]);
+    let cancelled = false;
 
-  async function loadPhotos() {
-    setLoading(true);
-    setMessage("");
+    async function fetchPhotos() {
+      setLoading(true);
 
-    const { data, error } = await supabase
-      .from("vehicle_photos")
-      .select("id, storage_path, photo_type, category, description, created_at")
-      .eq("service_order_id", orderId)
-      .order("created_at", { ascending: false });
+      const { data, error } = await supabase
+        .from("vehicle_photos")
+        .select(
+          "id, storage_path, photo_type, category, description, created_at",
+        )
+        .eq("service_order_id", orderId)
+        .order("created_at", { ascending: false });
 
-    if (error) {
-      setMessage(`Erro ao carregar fotos: ${error.message}`);
+      if (cancelled) return;
+
+      if (error) {
+        setMessage(`Erro ao carregar fotos: ${error.message}`);
+        setLoading(false);
+        return;
+      }
+
+      const photosWithUrls = (data ?? []).map((photo) => {
+        const { data: publicUrl } = supabase.storage
+          .from("vehicle-photos")
+          .getPublicUrl(photo.storage_path);
+
+        return {
+          ...photo,
+          url: publicUrl.publicUrl,
+        };
+      });
+
+      setPhotos(photosWithUrls);
       setLoading(false);
-      return;
     }
 
-    const photosWithUrls = (data ?? []).map((photo) => {
-      const { data: publicUrl } = supabase.storage
-        .from("vehicle-photos")
-        .getPublicUrl(photo.storage_path);
+    void fetchPhotos();
 
-      return {
-        ...photo,
-        url: publicUrl.publicUrl,
-      };
-    });
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, supabase]);
 
-    setPhotos(photosWithUrls);
-    setLoading(false);
-  }
-
-  async function handlePhotoUpload(event: ChangeEvent<HTMLInputElement>) {
+  async function handlePhotoUpload(
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
     const file = event.target.files?.[0];
+
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
@@ -145,23 +159,42 @@ export default function PhotosPage() {
       });
 
     if (insertError) {
-      await supabase.storage.from("vehicle-photos").remove([filePath]);
+      await supabase.storage
+        .from("vehicle-photos")
+        .remove([filePath]);
+
       setMessage(`Erro ao salvar foto: ${insertError.message}`);
       setUploading(false);
       event.target.value = "";
       return;
     }
 
+    const { data: publicUrl } = supabase.storage
+      .from("vehicle-photos")
+      .getPublicUrl(filePath);
+
+    const newPhoto: VehiclePhoto = {
+      id: crypto.randomUUID(),
+      storage_path: filePath,
+      photo_type: photoType,
+      category,
+      description: description.trim() || null,
+      created_at: new Date().toISOString(),
+      url: publicUrl.publicUrl,
+    };
+
+    setPhotos((currentPhotos) => [newPhoto, ...currentPhotos]);
     setDescription("");
     setMessage("Imagem enviada com sucesso.");
     setUploading(false);
     event.target.value = "";
-
-    await loadPhotos();
   }
 
   async function deletePhoto(photo: VehiclePhoto) {
-    const confirmed = window.confirm("Deseja realmente excluir esta foto?");
+    const confirmed = window.confirm(
+      "Deseja realmente excluir esta foto?",
+    );
+
     if (!confirmed) return;
 
     setDeletingId(photo.id);
@@ -209,7 +242,10 @@ export default function PhotosPage() {
           </button>
 
           <div>
-            <p className="text-sm text-[#94A3B8]">Ordem de serviço</p>
+            <p className="text-sm text-[#94A3B8]">
+              Ordem de serviço
+            </p>
+
             <h1 className="text-2xl font-bold text-[#F8FAFC]">
               Fotos do veículo
             </h1>
@@ -235,7 +271,10 @@ export default function PhotosPage() {
           </div>
 
           <div>
-            <h2 className="font-semibold text-[#F8FAFC]">Adicionar foto</h2>
+            <h2 className="font-semibold text-[#F8FAFC]">
+              Adicionar foto
+            </h2>
+
             <p className="text-sm text-[#94A3B8]">
               Registre o estado do veículo durante o atendimento.
             </p>
@@ -298,7 +337,11 @@ export default function PhotosPage() {
         <label className="mt-5 flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[#2563EB] bg-[#2563EB]/5 px-4 text-center transition hover:bg-[#2563EB]/10">
           {uploading ? (
             <>
-              <Loader2 className="animate-spin text-[#60A5FA]" size={28} />
+              <Loader2
+                className="animate-spin text-[#60A5FA]"
+                size={28}
+              />
+
               <span className="mt-3 text-sm text-[#CBD5E1]">
                 Enviando imagem...
               </span>
@@ -306,9 +349,11 @@ export default function PhotosPage() {
           ) : (
             <>
               <Upload className="text-[#60A5FA]" size={28} />
+
               <span className="mt-3 font-medium text-[#F8FAFC]">
                 Tirar foto ou selecionar arquivo
               </span>
+
               <span className="mt-1 text-xs text-[#94A3B8]">
                 JPG, PNG ou WEBP — máximo de 5 MB
               </span>
@@ -329,8 +374,12 @@ export default function PhotosPage() {
       <section className="rounded-xl border border-[#263241] bg-[#141A22] p-5 sm:p-6">
         <div className="mb-5 flex items-center gap-3">
           <ImageIcon className="text-[#60A5FA]" size={21} />
+
           <div>
-            <h2 className="font-semibold text-[#F8FAFC]">Fotos registradas</h2>
+            <h2 className="font-semibold text-[#F8FAFC]">
+              Fotos registradas
+            </h2>
+
             <p className="text-sm text-[#94A3B8]">
               Imagens vinculadas a este atendimento.
             </p>
@@ -344,9 +393,11 @@ export default function PhotosPage() {
         ) : photos.length === 0 ? (
           <div className="flex min-h-40 flex-col items-center justify-center rounded-lg border border-[#263241] bg-[#0B0F14] text-center">
             <ImageIcon className="text-[#64748B]" size={30} />
+
             <p className="mt-3 text-sm font-medium text-[#F8FAFC]">
               Nenhuma foto registrada
             </p>
+
             <p className="mt-1 text-xs text-[#94A3B8]">
               As fotos adicionadas aparecerão aqui.
             </p>
@@ -359,11 +410,15 @@ export default function PhotosPage() {
                 className="overflow-hidden rounded-xl border border-[#263241] bg-[#0B0F14]"
               >
                 <div className="aspect-video bg-[#10151D]">
-                  <img
-                    src={photo.url}
-                    alt={photo.description || photo.category || "Foto do veículo"}
-                    className="h-full w-full object-cover"
-                  />
+                  <div className="relative h-64 w-full overflow-hidden rounded-lg">
+  <Image
+    src={photo.url}
+    alt={photo.description || photo.category || "Foto do veículo"}
+    fill
+    sizes="(max-width: 768px) 100vw, 50vw"
+    className="object-cover"
+  />
+</div>
                 </div>
 
                 <div className="space-y-3 p-3">
@@ -388,7 +443,10 @@ export default function PhotosPage() {
                       title="Excluir foto"
                     >
                       {deletingId === photo.id ? (
-                        <Loader2 className="animate-spin" size={17} />
+                        <Loader2
+                          className="animate-spin"
+                          size={17}
+                        />
                       ) : (
                         <Trash2 size={17} />
                       )}

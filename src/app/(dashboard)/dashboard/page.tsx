@@ -1,10 +1,10 @@
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Clock3,
   FileText,
-  Plus,
   Wrench,
 } from "lucide-react";
 
@@ -54,10 +54,12 @@ export default function DashboardPage() {
           </h1>
         </div>
 
-        <button className="flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#3B82F6]">
-          <Plus size={18} />
-          Novo atendimento
-        </button>
+        <Link
+        href="/atendimentos/novo"
+        className="rounded-lg bg-[#2563EB] px-5 py-3 font-semibold text-white transition hover:bg-[#3B82F6]"
+      >
+        Novo atendimento
+      </Link>
       </header>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
